@@ -1,0 +1,17 @@
+{
+  "sessions": [
+    {
+      "id": 1,
+      "timestamp": "2026-01-13T23:36:40.551229",
+      "goal": "Open Chrome and search for AI",
+      "steps_count": 3,
+      "steps_summary": [
+        "tap",
+        "type",
+        "enter"
+      ],
+      "outcome": "success",
+      "app": "Chrome"
+    }
+  ]
+}

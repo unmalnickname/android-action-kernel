@@ -1,0 +1,14 @@
+{
+  "Chrome": {
+    "patterns": [
+      {
+        "pattern": "tap search -> type -> enter",
+        "description": "Search in Chrome",
+        "learned_at": "2026-01-13T23:36:40.551520"
+      }
+    ],
+    "tips": [
+      "Search bar is usually at the top"
+    ]
+  }
+}

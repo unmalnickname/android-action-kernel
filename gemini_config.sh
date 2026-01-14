@@ -1,0 +1,1 @@
+export GEMINI_API_KEY="AIzaSyBHkShv_1zwhy0o3CexEXymRXLVL2U2eno"
