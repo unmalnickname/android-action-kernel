@@ -62,6 +62,24 @@ You: scroll down
 📜 Scrolling down
 ```
 
+## Comparison vs Other Tools
+
+| Feature | **Android Action Kernel** (This Project) | **Appium** | **AutoDroid** | **UI-TARS** |
+| :--- | :--- | :--- | :--- | :--- |
+| **Core Logic** | **Hybrid** (Registry + Vision Agent) | Script-based | LLM-only | End-to-End VLM |
+| **Speed** | ⚡ **Instant** for known apps | Fast (Pre-scripted) | Slow (Thinking time) | Moderate |
+| **App Launch** | 🚀 **Direct ADB** (Zero latency) | Scripted | Visual Search | Visual Search |
+| **Reliability** | 🛡️ **High** (Fallback to text/ADB) | High (Flaky on UI change) | Low (Hallucinations) | High (SOTA) |
+| **Setup** | 🛠️ **Simple** (1 script) | Complex (Server + Drivers) | Moderate | Complex (Model Weights) |
+| **Hardware** | 💻 **Lightweight** (Cloud API) | Lightweight | Heavy (Local LLM) | Heavy (7B+ Model) |
+
+**Why this project?**
+Most agents try to "see" everything, which makes them slow (5-10s per step). We use a **Smart Router**:
+- **Known Task?** (e.g., "Open Chrome") → **Executes instantly** via ADB (0.1s).
+- **Unknown Task?** (e.g., "Reply to boss") → **Wakes up Vision Agent** (Qwen2.5-VL).
+
+This hybrid approach gives you **Speed of scripts + Intelligence of AI**.
+
 ## Architecture
 
 ```mermaid

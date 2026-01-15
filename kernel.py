@@ -1,3 +1,4 @@
+import requests
 import os
 import time
 import subprocess
@@ -15,6 +16,24 @@ ADB_PATH = "adb"
 SCREEN_DUMP_PATH = "/sdcard/window_dump.xml"
 LOCAL_DUMP_PATH = "window_dump.xml"
 SCREENSHOT_PATH = "screen.png"
+DASHBOARD_URL = "http://localhost:5000/api/update"
+
+def broadcast_update(status: str = None, screenshot_b64: str = None, log: str = None, action: str = None):
+    """Broadcasts updates to the local dashboard if running."""
+    data = {}
+    if status: data['status'] = status
+    if screenshot_b64: data['screenshot'] = screenshot_b64
+    if log: data['log'] = log
+    if action: data['action'] = action
+    
+    if not data: return
+
+    try:
+        # Fast timeout so we don't block the agent
+        requests.post(DASHBOARD_URL, json=data, timeout=0.1)
+    except:
+        # Dashboard likely not running, ignore
+        pass
 
 # Guardrails
 MAX_API_RETRIES = 3
@@ -348,21 +367,29 @@ def run_agent(goal: str, max_steps=10):
             return
         
         print(f"\n--- Step {step + 1}/{max_steps} ---")
+        broadcast_update(status=f"Step {step + 1}: Scanning Screen...", log=f"Step {step + 1}/{max_steps}: Analysis started")
         
         # 1. Perception
         print("👀 Scanning Screen...")
         screen_context = get_screen_state()
         screenshot_b64, screen_hash = capture_screenshot()
         
+        # Broadcast screenshot immediately
+        broadcast_update(screenshot_b64=screenshot_b64, log="👀 Scanned screen")
+        
         # Stuck detection with max limit
         if screen_hash == last_screen_hash:
             stuck_count += 1
             if stuck_count >= MAX_STUCK_COUNT:
-                print(f"⚠️ Screen unchanged {stuck_count}x - max stuck limit reached, aborting")
+                msg = f"⚠️ Screen unchanged {stuck_count}x - max stuck limit reached, aborting"
+                print(msg)
+                broadcast_update(status="Error: Stuck", log=msg)
                 print("💡 Tip: The device may be unresponsive or the goal is unachievable")
                 return
             elif stuck_count >= 2:
-                print("⚠️ Screen unchanged - trying recovery...")
+                msg = "⚠️ Screen unchanged - trying recovery..."
+                print(msg)
+                broadcast_update(log=msg)
                 run_adb_command(["shell", "input", "keyevent", "4"])
                 time.sleep(2)
                 continue
@@ -381,12 +408,15 @@ def run_agent(goal: str, max_steps=10):
         
         # 2. Reasoning with retry
         print("🧠 Thinking...")
+        broadcast_update(status="Thinking...", log="🧠 analyzing screen and context...")
         decision = get_llm_decision_with_retry(goal, screen_context, screenshot_b64, history)
         
         if decision.get("action") == "wait" and "error" in decision.get("reason", "").lower():
             consecutive_errors += 1
             if consecutive_errors >= 3:
-                print("❌ Too many consecutive API errors, aborting")
+                msg = "❌ Too many consecutive API errors, aborting"
+                print(msg)
+                broadcast_update(status="Error: API Limit", log=msg)
                 return
         else:
             consecutive_errors = 0
@@ -397,16 +427,24 @@ def run_agent(goal: str, max_steps=10):
         # Record history
         action_type = decision.get('action', 'unknown')
         coords = decision.get('coordinate') or decision.get('coordinates')
-        history.append(f"Step {step+1}: {action_type} {coords or ''} - {reason}")
+        
+        log_entry = f"Step {step+1}: {action_type} {coords or ''} - {reason}"
+        history.append(log_entry)
+        
+        # Broadcast decision
+        broadcast_update(status=f"Action: {action_type}", log=f"💡 Decision: {reason}", action=f"{action_type} {coords or ''}")
         
         # 3. Action
         done = execute_action(decision)
         if done:
+            broadcast_update(status="Goal Achieved", log="✅ Goal Achieved!")
             return
         
         time.sleep(3)
     
-    print(f"\n⚠️ Reached max steps ({max_steps}). Goal may not be fully achieved.")
+    msg = f"\n⚠️ Reached max steps ({max_steps}). Goal may not be fully achieved."
+    print(msg)
+    broadcast_update(status="Timeout", log=msg)
 
 if __name__ == "__main__":
     GOAL = input("Enter your goal: ")

@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Android Agent Dashboard</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.1/socket.io.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; }
+        .scrollbar-hide::-webkit-scrollbar { display: none; }
+        .scrollbar-hide { -ms-overflow-style: none; scrollbar-width: none; }
+        
+        /* Custom scrollbar for log */
+        .log-scroll::-webkit-scrollbar { width: 6px; }
+        .log-scroll::-webkit-scrollbar-track { background: #1f2937; }
+        .log-scroll::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 3px; }
+        .log-scroll::-webkit-scrollbar-thumb:hover { background: #6b7280; }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 h-screen overflow-hidden flex flex-col">
+
+    <!-- Header -->
+    <header class="bg-gray-800 border-b border-gray-700 px-6 py-4 flex justify-between items-center bg-gray-900">
+        <div class="flex items-center space-x-3">
+            <div class="w-3 h-3 rounded-full bg-green-500 animate-pulse"></div>
+            <h1 class="text-xl font-bold tracking-tight">Android Agent Core</h1>
+        </div>
+        <div class="flex items-center space-x-4">
+            <div class="bg-gray-800 px-3 py-1 rounded-full text-sm font-medium border border-gray-700">
+                Status: <span id="status-text" class="text-blue-400">Idle</span>
+            </div>
+            <div id="connection-status" class="w-2 h-2 rounded-full bg-red-500"></div>
+        </div>
+    </header>
+
+    <!-- Main Content -->
+    <main class="flex-1 flex overflow-hidden">
+        
+        <!-- Left: Live Screen -->
+        <div class="w-1/2 p-6 flex flex-col items-center justify-center bg-gray-900 border-r border-gray-800">
+            <div class="relative w-full max-w-sm aspect-[9/19] bg-gray-800 rounded-3xl border-4 border-gray-700 shadow-2xl overflow-hidden flex items-center justify-center">
+                <!-- Phone Bezel Details -->
+                <div class="absolute top-0 w-32 h-6 bg-black rounded-b-xl z-20"></div>
+                
+                <img id="live-screen" src="" alt="Waiting for screen..." class="w-full h-full object-cover z-10 opacity-50 transition-opacity duration-300">
+                <div id="screen-placeholder" class="absolute text-gray-500 text-sm font-medium z-0">
+                    Waiting for signal...
+                </div>
+            </div>
+            <p class="mt-4 text-gray-500 text-sm">Live Device View</p>
+        </div>
+
+        <!-- Right: Activity Log & Thoughts -->
+        <div class="w-1/2 flex flex-col bg-gray-950">
+            
+            <!-- Latest Action Card -->
+            <div class="p-6 border-b border-gray-800 bg-gray-900/50">
+                <h2 class="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">Latest Decision</h2>
+                <div id="latest-action" class="bg-gradient-to-r from-blue-900/20 to-purple-900/20 border border-blue-900/50 rounded-lg p-4">
+                    <p class="text-blue-200 text-lg font-medium">Waiting for agent...</p>
+                </div>
+            </div>
+
+            <!-- Scrollable Log -->
+            <div class="flex-1 overflow-y-auto log-scroll p-6 space-y-4" id="log-container">
+                <!-- Log items will appear here -->
+            </div>
+        </div>
+    </main>
+
+    <script>
+        const socket = io();
+        const statusText = document.getElementById('status-text');
+        const connStatus = document.getElementById('connection-status');
+        const liveScreen = document.getElementById('live-screen');
+        const placeholder = document.getElementById('screen-placeholder');
+        const logContainer = document.getElementById('log-container');
+        const latestActionDiv = document.querySelector('#latest-action p');
+
+        socket.on('connect', () => {
+            connStatus.classList.remove('bg-red-500');
+            connStatus.classList.add('bg-green-500');
+            addLog('System', 'Connected to dashboard server');
+        });
+
+        socket.on('disconnect', () => {
+            connStatus.classList.remove('bg-green-500');
+            connStatus.classList.add('bg-red-500');
+            statusText.innerText = "Disconnected";
+            statusText.className = "text-red-400";
+        });
+
+        socket.on('status_update', (data) => {
+            statusText.innerText = data.status;
+            // Color code status
+            if (data.status.includes('Thinking')) statusText.className = "text-purple-400";
+            else if (data.status.includes('Action')) statusText.className = "text-green-400";
+            else if (data.status.includes('Error')) statusText.className = "text-red-400";
+            else statusText.className = "text-blue-400";
+        });
+
+        socket.on('screenshot_update', (data) => {
+            liveScreen.src = "data:image/png;base64," + data.image;
+            liveScreen.classList.remove('opacity-50');
+            placeholder.style.display = 'none';
+        });
+
+        socket.on('action_update', (data) => {
+            latestActionDiv.innerText = data.action;
+            // Flash effect
+            const card = document.getElementById('latest-action');
+            card.classList.add('ring-2', 'ring-blue-500');
+            setTimeout(() => card.classList.remove('ring-2', 'ring-blue-500'), 500);
+        });
+
+        socket.on('log_update', (data) => {
+            addEntryToLog(data.log);
+        });
+
+        socket.on('log_history', (data) => {
+            logContainer.innerHTML = '';
+            data.logs.forEach(log => addEntryToLog(log));
+        });
+
+        function addEntryToLog(log) {
+            const div = document.createElement('div');
+            let icon = '🔹';
+            let color = 'text-gray-300';
+            
+            if (log.includes('Thinking')) { icon = '🧠'; color = 'text-purple-300'; }
+            else if (log.includes('Tapping')) { icon = '👉'; color = 'text-green-300'; }
+            else if (log.includes('Typing')) { icon = '⌨️'; color = 'text-green-300'; }
+            else if (log.includes('Scanning')) { icon = '👀'; color = 'text-blue-300'; }
+            else if (log.includes('Goal')) { icon = '✅'; color = 'text-green-400 font-bold'; }
+            else if (log.includes('Error') || log.includes('Warning')) { icon = '⚠️'; color = 'text-yellow-400'; }
+
+            div.className = "flex items-start space-x-3 animate-fade-in";
+            div.innerHTML = `
+                <div class="mt-1 flex-shrink-0">${icon}</div>
+                <div class="text-sm ${color} break-words leading-relaxed">${log}</div>
+            `;
+            
+            logContainer.appendChild(div);
+            // Auto scroll
+            logContainer.scrollTop = logContainer.scrollHeight;
+        }
+    </script>
+</body>
+</html>
