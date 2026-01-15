@@ -1,0 +1,8 @@
+[
+    {
+        "id": 1,
+        "goal": "Check Signal messages",
+        "schedule": "every 30m",
+        "enabled": true
+    }
+]

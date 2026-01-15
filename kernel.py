@@ -187,6 +187,126 @@ def get_screen_state() -> str:
     except Exception as e:
         return json.dumps([{"text": f"Error: {e}", "type": "Error", "center": [0, 0]}])
 
+# --- ERROR RECOVERY SYSTEM ---
+
+def detect_crash() -> tuple:
+    """
+    Detect if an app has crashed or ANR dialog is showing.
+    Returns (is_crashed: bool, crash_type: str, package: str)
+    """
+    # Capture current screen state
+    screen_state = get_screen_state()
+    
+    # Common crash indicators
+    crash_indicators = [
+        "has stopped",
+        "keeps stopping",
+        "isn't responding",
+        "ANR",
+        "Unfortunately",
+        "has crashed",
+        "Close app",
+        "Wait",
+        "App isn't responding"
+    ]
+    
+    for indicator in crash_indicators:
+        if indicator.lower() in screen_state.lower():
+            # Try to identify the crashed app
+            result = run_adb_command(["shell", "dumpsys", "window", "windows"])
+            package_match = re.search(r'mCurrentFocus.*?(\w+\.\w+[\.\w+]*)', result)
+            package = package_match.group(1) if package_match else "unknown"
+            return (True, indicator, package)
+    
+    return (False, "", "")
+
+def force_stop_app(package: str) -> bool:
+    """Force stop an app by package name"""
+    print(f"🛑 Force stopping: {package}")
+    run_adb_command(["shell", "am", "force-stop", package])
+    time.sleep(1)
+    return True
+
+def clear_crash_dialog() -> bool:
+    """Clear any crash/ANR dialog by pressing buttons"""
+    # Try clicking "Close app" or "OK" button
+    run_adb_command(["shell", "input", "keyevent", "KEYCODE_ENTER"])
+    time.sleep(0.5)
+    # Also try pressing Back as fallback
+    run_adb_command(["shell", "input", "keyevent", "KEYCODE_BACK"])
+    return True
+
+def recover_from_crash(package: str, retry_goal: str = None) -> bool:
+    """
+    Attempt to recover from an app crash.
+    
+    Strategy:
+    1. Clear the crash dialog
+    2. Force stop the app
+    3. Wait and relaunch
+    4. Optionally retry the goal
+    """
+    print("🔧 Attempting crash recovery...")
+    
+    # Step 1: Clear dialog
+    clear_crash_dialog()
+    time.sleep(1)
+    
+    # Step 2: Force stop
+    force_stop_app(package)
+    time.sleep(2)
+    
+    # Step 3: Relaunch (if we know the package)
+    if package and package != "unknown":
+        print(f"🔄 Relaunching: {package}")
+        run_adb_command([
+            "shell", "monkey", "-p", package, 
+            "-c", "android.intent.category.LAUNCHER", "1"
+        ])
+        time.sleep(3)
+        
+        # Verify recovery
+        is_crashed, _, _ = detect_crash()
+        if not is_crashed:
+            print("✅ Recovery successful!")
+            return True
+        else:
+            print("❌ Still crashed after recovery attempt")
+            return False
+    
+    return True
+
+# Recovery tracking
+_recovery_attempts = 0
+MAX_RECOVERY_ATTEMPTS = 3
+
+def check_and_recover() -> bool:
+    """
+    Check for crash and attempt recovery.
+    Returns True if no crash or recovery succeeded, False if giving up.
+    """
+    global _recovery_attempts
+    
+    is_crashed, crash_type, package = detect_crash()
+    
+    if not is_crashed:
+        _recovery_attempts = 0  # Reset counter on success
+        return True
+    
+    print(f"⚠️ Crash detected: '{crash_type}' in {package}")
+    _recovery_attempts += 1
+    
+    if _recovery_attempts > MAX_RECOVERY_ATTEMPTS:
+        print(f"❌ Max recovery attempts ({MAX_RECOVERY_ATTEMPTS}) reached. Giving up.")
+        broadcast_update(status="Error: Crash", log=f"❌ Unrecoverable crash in {package}")
+        _recovery_attempts = 0
+        return False
+    
+    print(f"🔄 Recovery attempt {_recovery_attempts}/{MAX_RECOVERY_ATTEMPTS}")
+    return recover_from_crash(package)
+
+
+
 def execute_action(action: Dict[str, Any]) -> bool:
     """Executes the action decided by the LLM. Returns True if goal achieved."""
     act_type = action.get("action")
