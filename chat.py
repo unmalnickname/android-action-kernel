@@ -6,6 +6,7 @@ Give natural language commands to control your Android device
 
 import os
 import sys
+import argparse
 from kernel import run_agent, get_screen_state
 import json
 from datetime import datetime
@@ -26,6 +27,7 @@ def print_header():
     print("\nCommands:")
     print("  /help     - Show this help")
     print("  /screen   - Show current screen elements")
+    print("  /voice    - Toggle voice input mode")
     print("  /settings - Open macOS Privacy settings (for permissions)")
     print("  /quit     - Exit chat")
     print("="*70 + "\n")
@@ -38,7 +40,7 @@ def get_current_app():
             ["adb", "shell", "dumpsys", "activity", "top"],
             capture_output=True,
             text=True,
-            timeout=5
+            timeout=15
         )
         
         output = result.stdout
@@ -131,12 +133,17 @@ def smart_execute(user_input):
         return False
     
     # Check for "open X" pattern
-    if any(word in lower_input for word in ['open', 'launch', 'start']):
+    triggers = ['open', 'launch', 'start', 'go']
+    if any(word in lower_input for word in triggers):
         # Extract app name from command
         words = lower_input.split()
         for i, word in enumerate(words):
-            if word in ['open', 'launch', 'start'] and i + 1 < len(words):
-                app_name = ' '.join(words[i+1:i+3])  # Take up to 2 words
+            if word in triggers and i + 1 < len(words):
+                # Check for "go to X"
+                if word == 'go' and i + 1 < len(words) and words[i+1] == 'to':
+                     app_name = ' '.join(words[i+2:i+4]) # go to [2 words]
+                else:
+                     app_name = ' '.join(words[i+1:i+3])  # Take up to 2 words
                 app_name = app_name.replace(' app', '').strip()
                 
                 # Check registry for this app
@@ -153,10 +160,12 @@ def smart_execute(user_input):
                     return True
                 break
     
-    return False  # Let agent handle it
+    # If we are here, we are NOT launching an app.
+    # Return the current app name so we don't need to fetch it again
+    return current_app
 
-def chat_loop():
-    """Main chat loop"""
+def chat_loop(voice_mode=False):
+    """Main chat loop with optional voice input"""
     # Check API key based on provider
     ai_provider = os.environ.get("AI_PROVIDER", "openrouter")
     if ai_provider == "openrouter":
@@ -172,14 +181,37 @@ def chat_loop():
             print("Please edit config.sh and add your LangDB API key.\n")
             sys.exit(1)
     
+    # Initialize voice input if requested
+    voice_input = None
+    if voice_mode:
+        try:
+            from voice import VoiceInput
+            voice_input = VoiceInput()
+            if voice_input.is_available():
+                voice_input.calibrate_noise()
+                print("🎤 Voice mode enabled! Speak your commands.")
+                print("   Say 'switch to text' to toggle back to typing.\n")
+            else:
+                print("⚠️  Voice input not available, falling back to text mode.")
+                voice_mode = False
+                voice_input = None
+        except ImportError:
+            print("⚠️  Voice module not found. Install: pip install SpeechRecognition PyAudio")
+            voice_mode = False
+    
     print_header()
     
     conversation_history = []
     
     while True:
         try:
-            # Get user input
-            user_input = input("You: ").strip()
+            # Get user input (voice or text)
+            if voice_mode and voice_input:
+                user_input = voice_input.listen_once()
+                if user_input is None:
+                    continue  # No speech detected, try again
+            else:
+                user_input = input("You: ").strip()
             
             if not user_input:
                 continue
@@ -197,6 +229,30 @@ def chat_loop():
                 show_screen_info()
                 continue
             
+            elif user_input.lower() in ['/voice', 'voice', 'switch to voice']:
+                if not voice_mode:
+                    try:
+                        from voice import VoiceInput
+                        voice_input = VoiceInput()
+                        if voice_input.is_available():
+                            voice_input.calibrate_noise()
+                            voice_mode = True
+                            print("🎤 Voice mode enabled! Speak your commands.\n")
+                        else:
+                            print("⚠️  Microphone not available.\n")
+                    except ImportError:
+                        print("⚠️  Voice module not found. Install: pip install SpeechRecognition PyAudio\n")
+                else:
+                    print("🎤 Already in voice mode. Say 'switch to text' to disable.\n")
+                continue
+            
+            elif user_input.lower() in ['switch to text', 'text mode']:
+                if voice_mode:
+                    voice_mode = False
+                    voice_input = None
+                    print("⌨️  Switched to text mode.\n")
+                continue
+            
             # Log command
             timestamp = datetime.now().strftime("%H:%M:%S")
             conversation_history.append({
@@ -205,13 +261,19 @@ def chat_loop():
             })
             
             # Try smart execution first (direct app launch)
-            if smart_execute(user_input):
+            # Returns True (if launched), False (if failed), or String (current app name if skipped)
+            smart_result = smart_execute(user_input)
+            
+            if smart_result is True:
                 print()  # Just add newline after direct launch
                 continue
             
-            # Execute agent command for everything else
-            # Add context about current app
-            current_app = get_current_app()
+            # If smart_result is a string, it's the cached current_app
+            if isinstance(smart_result, str):
+                current_app = smart_result
+            else:
+                current_app = get_current_app()
+
             context_msg = f" (Currently in: {current_app})" if current_app != 'Unknown' else ""
             print(f"\n🤖 Agent: Executing '{user_input}'{context_msg}...")
             print("-" * 70)
@@ -240,8 +302,12 @@ def chat_loop():
             break
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Android Agent Chat")
+    parser.add_argument("--voice", "-v", action="store_true", help="Enable voice input mode")
+    args = parser.parse_args()
+    
     try:
-        chat_loop()
+        chat_loop(voice_mode=args.voice)
     except Exception as e:
         print(f"\n❌ Fatal error: {e}\n")
         sys.exit(1)

@@ -32,23 +32,53 @@ else
     echo "✅ LangDB API key found"
 fi
 
-# Check ADB connection
+# Check ADB connection (with Tailscale support)
 echo "🔍 Checking device connection..."
+
+# Try Tailscale wireless connection first if configured
+if [ -n "$TAILSCALE_DEVICE_IP" ]; then
+    echo "🌐 Tailscale configured: $TAILSCALE_DEVICE_IP"
+    
+    # Check if already connected
+    if adb devices | grep -q "$TAILSCALE_DEVICE_IP"; then
+        echo "✅ Already connected via Tailscale"
+    else
+        echo "📡 Connecting via Tailscale..."
+        adb connect "$TAILSCALE_DEVICE_IP:5555" 2>/dev/null
+        sleep 2
+    fi
+fi
+
+# Check if any device is connected
 if ! adb devices | grep -q "device$"; then
     echo "❌ No Android device connected!"
     echo ""
-    echo "Please:"
-    echo "  1. Connect your device via USB"
-    echo "  2. Enable USB debugging"
-    echo "  3. Run: adb devices"
+    if [ -n "$TAILSCALE_DEVICE_IP" ]; then
+        echo "Tailscale connection failed. Please check:"
+        echo "  1. Tailscale is running on both devices"
+        echo "  2. Wireless debugging is enabled on your phone"
+        echo "  3. Your TAILSCALE_DEVICE_IP is correct in config.sh"
+    else
+        echo "Please either:"
+        echo "  1. Connect your device via USB + enable USB debugging"
+        echo "  2. Set TAILSCALE_DEVICE_IP in config.sh for wireless"
+    fi
     echo ""
     exit 1
 fi
 
 echo "✅ Device connected"
 echo ""
+
+# Check for voice mode
+VOICE_FLAG=""
+if [ "$1" = "--voice" ] || [ "$1" = "-v" ]; then
+    echo "🎤 Starting in Voice Mode"
+    VOICE_FLAG="--voice"
+fi
+
 echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
 echo ""
 
 # Launch chat
-python3 chat.py
+python3 chat.py $VOICE_FLAG

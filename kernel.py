@@ -369,11 +369,60 @@ def execute_action(action: Dict[str, Any]) -> bool:
         print("⏳ Waiting...")
         time.sleep(2)
         
+    elif act_type == "click_text":
+        text = action.get("text")
+        print(f"🔍 Looking for text: '{text}'...")
+        coords = _find_text_on_screen(text)
+        if coords:
+            x, y = validate_coordinates(coords[0], coords[1])
+            print(f"👉 Tapping text '{text}' at ({x}, {y})")
+            run_adb_command(["shell", "input", "tap", str(x), str(y)])
+        else:
+            print(f"⚠️ Could not find text '{text}' on screen")
+            return False
+
     elif act_type == "done":
         print("✅ Goal Achieved.")
         return True
     
     return False
+
+def _find_text_on_screen(target_text: str) -> Optional[Tuple[int, int]]:
+    """Finds approximate coordinates of text using VLM."""
+    if not VISION_ENABLED:
+        return None
+        
+    try:
+        screenshot_b64, _ = capture_screenshot()
+        width, height = get_screen_size()
+        
+        response = client.chat.completions.create(
+            model=MODEL,
+            messages=[
+                {'role': 'user', 'content': [
+                    {'type': 'text', 'text': f'''Find the text "{target_text}" in this screenshot.
+Screen size: {width}x{height} pixels.
+Return ONLY the center coordinates as: x,y
+If not found, return: NOT_FOUND'''},
+                    {'type': 'image_url', 'image_url': {'url': f'data:image/png;base64,{screenshot_b64}'}}
+                ]}
+            ],
+            temperature=0.1,
+        )
+        
+        result = response.choices[0].message.content.strip()
+        if "NOT_FOUND" in result.upper(): return None
+        
+        if "," in result:
+            # simple parsing
+            parts = result.replace(" ", "").split(",")
+            # extract digits
+            x = int(''.join(filter(str.isdigit, parts[0])))
+            y = int(''.join(filter(str.isdigit, parts[1])))
+            return (x, y)
+    except Exception as e:
+        print(f"OCR Error: {e}")
+    return None
 
 def get_llm_decision_with_retry(goal: str, screen_context: str, screenshot_b64: str, history: List[str] = []) -> Dict[str, Any]:
     """Sends screen info to LLM with retry logic and fallback."""
@@ -417,12 +466,14 @@ CRITICAL RULES:
 1. CHECK COMPLETION FIRST: If goal is achieved, output "done"
 2. AVOID LOOPS: If an action failed, try something different
 3. USE COORDINATES: Click on specific pixel coordinates you see in the image
-4. SWITCHING APPS: Go HOME first, then find the app
-5. SCROLLING: If element not visible, scroll to find it
-6. AFTER TYPING: Press ENTER to submit
+4. USE TEXT: If you see a label but are unsure of coordinates, use "click_text"
+5. SWITCHING APPS: Go HOME first, then find the app
+6. SCROLLING: If element not visible, scroll to find it
+7. AFTER TYPING: Press ENTER to submit
 
 Output ONLY valid JSON:
 {{"action": "click", "coordinate": [x, y], "reason": "why"}}
+{{"action": "click_text", "text": "Label Name", "reason": "safer than coords"}}
 {{"action": "type", "text": "hello", "reason": "why"}}
 {{"action": "enter", "reason": "submit"}}
 {{"action": "scroll", "direction": "down", "reason": "why"}}

@@ -1,4 +1,7 @@
 google-generativeai
-openaieventlet==0.40.4
+openai
+eventlet==0.40.4
 Flask==3.1.2
 Flask-SocketIO==5.6.0
+SpeechRecognition>=3.10.0
+PyAudio>=0.2.14
